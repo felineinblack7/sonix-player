@@ -45,7 +45,6 @@ jobs:
       - name: Parchear URL de WavPack (mirror Debian/Ubuntu)
         run: |
           cd sonix-player
-          # Elegir el primer mirror que responda correctamente
           WP_URL=""
           for candidate in \
             "http://deb.debian.org/debian/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
@@ -60,11 +59,25 @@ jobs:
             exit 1
           fi
           echo "Usando mirror: $WP_URL"
-          # Reemplazar las URLs originales (que dan 404) por el mirror elegido
           sed -i "s|https://www.wavpack.com/wavpack-5.6.0.tar.bz2|$WP_URL|g" Makefile
           sed -i "s|https://github.com/dbry/WavPack/releases/download/5.6.0/wavpack-5.6.0.tar.bz2|$WP_URL|g" Makefile
-          # Verificar que el reemplazo se haya hecho
           grep -n "wavpack" Makefile | head -20
+
+      - name: Parchear CFLAGS de FreeType (quitar -mplt)
+        run: |
+          cd sonix-player
+          echo "=== Ocurrencias de -mplt en Makefile antes del parche ==="
+          grep -n "mplt" Makefile || echo "(ninguna en Makefile)"
+          echo "=== Ocurrencias de -mplt en todo el repo ==="
+          grep -rn "mplt" . --include="Makefile*" --include="*.mk" --include="*.sh" --include="configure*" 2>/dev/null | head -50 || true
+          # Quitar -mplt de CFLAGS de FreeType en el Makefile principal
+          sed -i 's/CFLAGS="-O2 -march=mips32r2 -mplt"/CFLAGS="-O2 -march=mips32r2"/g' Makefile
+          # Por si la cadena está sin comillas o con otro orden
+          sed -i 's/-march=mips32r2 -mplt/-march=mips32r2/g' Makefile
+          echo "=== Ocurrencias de -mplt después del parche ==="
+          grep -n "mplt" Makefile || echo "(ninguna en Makefile)"
+          echo "=== Línea de configuración de FreeType ==="
+          grep -n "freetype" Makefile | head -20
 
       - name: Build player
         run: |
