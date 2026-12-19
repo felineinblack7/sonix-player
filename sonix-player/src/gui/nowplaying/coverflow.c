@@ -117,7 +117,7 @@
 #define CF_BACK_H_MIN 120
 #define CF_BACK_LIST_MAX 400
 #define CF_BACK_ROW_H 50
-#define CF_BACK_ROWS 64
+#define CF_BACK_ROWS 150
 #define CF_BACK_RADIUS 16
 
 // The scroll position is kept in 16.16 of a place, so a drag moves the column
