@@ -1,0 +1,103 @@
+name: Build patched R1 UPT
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify MAX_FREEFORM fix
+        run: grep -n "MAX_FREEFORM" sonix-player/src/system/decode/mp4.c
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git pkg-config \
+            wget texinfo bison flex p7zip-full squashfs-tools genisoimage perl \
+            automake libtool libtool-bin autoconf libgmp3-dev libmpfr-dev libmpc-dev \
+            gtk-doc-tools gettext libffi-dev
+
+      - name: Patch rockboxdev.sh for glib (Python 3.12 + m4_copy fix)
+        run: |
+          cd sonix-player
+          python3 - <<'PYEOF'
+          import re
+          path = 'rockboxdev/rockboxdev.sh'
+          src = open(path).read()
+          pattern = r'(extract "glib-\$glib_ver")'
+          replacement = (
+              r'\1\n'
+              r'    (cd glib-$glib_ver && '
+              r'sed -i "s/m4_copy(\\[AC_DEFUN\\],\\[glib_DEFUN\\])/m4_copy_force(\\[AC_DEFUN\\],\\[glib_DEFUN\\])/" m4macros/glib-gettext.m4 && '
+              r'sed -i "s/m4_copy(\\[AC_REQUIRE\\],\\[glib_REQUIRE\\])/m4_copy_force(\\[AC_REQUIRE\\],\\[glib_REQUIRE\\])/" m4macros/glib-gettext.m4 && '
+              r'autoreconf -fi)'
+          )
+          new_src, n = re.subn(pattern, replacement, src)
+          if n == 0:
+              raise SystemExit("ERROR: no se encontró la línea 'extract \"glib-$glib_ver\"'")
+          open(path, 'w').write(new_src)
+          print(f"Parche aplicado: {n} ocurrencia(s)")
+          PYEOF
+
+      - name: Parchear URL de WavPack (mirror Debian/Ubuntu)
+        run: |
+          cd sonix-player
+          # Elegir el primer mirror que responda correctamente
+          WP_URL=""
+          for candidate in \
+            "http://deb.debian.org/debian/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
+            "http://archive.ubuntu.com/ubuntu/pool/universe/w/wavpack/wavpack_5.6.0.orig.tar.bz2"; do
+            if curl -sI "$candidate" | head -1 | grep -qE "200|302"; then
+              WP_URL="$candidate"
+              break
+            fi
+          done
+          if [ -z "$WP_URL" ]; then
+            echo "ERROR: no se encontró un mirror funcional para WavPack 5.6.0"
+            exit 1
+          fi
+          echo "Usando mirror: $WP_URL"
+          # Reemplazar las URLs originales (que dan 404) por el mirror elegido
+          sed -i "s|https://www.wavpack.com/wavpack-5.6.0.tar.bz2|$WP_URL|g" Makefile
+          sed -i "s|https://github.com/dbry/WavPack/releases/download/5.6.0/wavpack-5.6.0.tar.bz2|$WP_URL|g" Makefile
+          # Verificar que el reemplazo se haya hecho
+          grep -n "wavpack" Makefile | head -20
+
+      - name: Build player
+        run: |
+          cd sonix-player
+          export RBDEV_TARGET=mipsel-rockbox-linux-gnu
+          export RBDEV_PREFIX="$PWD/rockbox-toolchain"
+          make target -j1
+          ls -la sonix_player sonix_launch
+
+      - name: Install gdown
+        run: pip install gdown
+
+      - name: Get firmware base from Google Drive
+        run: |
+          cd sonix-packer
+          gdown "1cvZdQeJsb2qYu2qv6sZaYJaP8vqW1LqG" -O r1_original.upt
+          ls -la r1_original.upt
+          SIZE=$(stat -c%s r1_original.upt)
+          if [ "$SIZE" -lt 30000000 ]; then
+            echo "ERROR: r1_original.upt is only $SIZE bytes. Download likely failed."
+            exit 1
+          fi
+
+      - name: Build UPT
+        run: |
+          cd sonix-packer
+          cp ../sonix-player/sonix_player ../sonix-player/sonix_launch .
+          chmod +x sonix_player sonix_launch sonix_firmware_packer.sh
+          ./sonix_firmware_packer.sh
+
+      - name: Upload patched UPT
+        uses: actions/upload-artifact@v4
+        with:
+          name: r1-patched
+          path: sonix-packer/r1.upt
+          retention-days: 30
