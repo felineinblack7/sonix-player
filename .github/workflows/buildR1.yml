@@ -42,42 +42,35 @@ jobs:
           print(f"Parche aplicado: {n} ocurrencia(s)")
           PYEOF
 
-      - name: Parchear URL de WavPack (mirror Debian/Ubuntu)
+      - name: Parchear URL de WavPack en todo el repo y forzar nombre de archivo
         run: |
           cd sonix-player
-          WP_URL=""
-          for candidate in \
-            "http://deb.debian.org/debian/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
-            "http://archive.ubuntu.com/ubuntu/pool/universe/w/wavpack/wavpack_5.6.0.orig.tar.bz2"; do
-            if curl -sI "$candidate" | head -1 | grep -qE "200|302"; then
-              WP_URL="$candidate"
-              break
-            fi
-          done
-          if [ -z "$WP_URL" ]; then
-            echo "ERROR: no se encontró un mirror funcional para WavPack 5.6.0"
+          # Buscar todos los archivos que contengan las URLs originales de WavPack
+          FILES=$(grep -rl "wavpack.com\|github.com/dbry/WavPack" . --include="Makefile*" --include="*.mk" --include="*.make" 2>/dev/null || true)
+          if [ -z "$FILES" ]; then
+            echo "ERROR: No se encontraron archivos con URLs de WavPack"
             exit 1
           fi
-          echo "Usando mirror: $WP_URL"
-          sed -i "s|https://www.wavpack.com/wavpack-5.6.0.tar.bz2|$WP_URL|g" Makefile
-          sed -i "s|https://github.com/dbry/WavPack/releases/download/5.6.0/wavpack-5.6.0.tar.bz2|$WP_URL|g" Makefile
-          grep -n "wavpack" Makefile | head -20
+          MIRROR_URL="http://deb.debian.org/debian/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2"
+          for f in $FILES; do
+            echo "Parcheando $f"
+            # Reemplazar las URLs 404 por el mirror de Debian
+            sed -i "s|https://www.wavpack.com/wavpack-5.6.0.tar.bz2|$MIRROR_URL|g" "$f"
+            sed -i "s|https://github.com/dbry/WavPack/releases/download/5.6.0/wavpack-5.6.0.tar.bz2|$MIRROR_URL|g" "$f"
+            # Forzar que wget guarde el archivo como wavpack-5.6.0.tar.bz2
+            sed -i "s|wget \(.*wavpack.*\)|wget -O wavpack-5.6.0.tar.bz2 \1|g" "$f"
+          done
+          echo "=== Verificación: líneas con wavpack en los archivos parcheados ==="
+          grep -n "wavpack" $FILES | head -40
 
       - name: Parchear CFLAGS de FreeType (quitar -mplt)
         run: |
           cd sonix-player
-          echo "=== Ocurrencias de -mplt en Makefile antes del parche ==="
-          grep -n "mplt" Makefile || echo "(ninguna en Makefile)"
-          echo "=== Ocurrencias de -mplt en todo el repo ==="
-          grep -rn "mplt" . --include="Makefile*" --include="*.mk" --include="*.sh" --include="configure*" 2>/dev/null | head -50 || true
-          # Quitar -mplt de CFLAGS de FreeType en el Makefile principal
-          sed -i 's/CFLAGS="-O2 -march=mips32r2 -mplt"/CFLAGS="-O2 -march=mips32r2"/g' Makefile
-          # Por si la cadena está sin comillas o con otro orden
+          # Quitar -mplt de CFLAGS en cualquier Makefile que lo contenga
           sed -i 's/-march=mips32r2 -mplt/-march=mips32r2/g' Makefile
+          sed -i 's/CFLAGS="-O2 -march=mips32r2 -mplt"/CFLAGS="-O2 -march=mips32r2"/g' Makefile
           echo "=== Ocurrencias de -mplt después del parche ==="
           grep -n "mplt" Makefile || echo "(ninguna en Makefile)"
-          echo "=== Línea de configuración de FreeType ==="
-          grep -n "freetype" Makefile | head -20
 
       - name: Build player
         run: |
