@@ -45,7 +45,6 @@ jobs:
       - name: Parchear URL de WavPack en todo el repo y forzar nombre de archivo
         run: |
           cd sonix-player
-          # Buscar todos los archivos que contengan las URLs originales de WavPack
           FILES=$(grep -rl "wavpack.com\|github.com/dbry/WavPack" . --include="Makefile*" --include="*.mk" --include="*.make" 2>/dev/null || true)
           if [ -z "$FILES" ]; then
             echo "ERROR: No se encontraron archivos con URLs de WavPack"
@@ -54,10 +53,8 @@ jobs:
           MIRROR_URL="http://deb.debian.org/debian/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2"
           for f in $FILES; do
             echo "Parcheando $f"
-            # Reemplazar las URLs 404 por el mirror de Debian
             sed -i "s|https://www.wavpack.com/wavpack-5.6.0.tar.bz2|$MIRROR_URL|g" "$f"
             sed -i "s|https://github.com/dbry/WavPack/releases/download/5.6.0/wavpack-5.6.0.tar.bz2|$MIRROR_URL|g" "$f"
-            # Forzar que wget guarde el archivo como wavpack-5.6.0.tar.bz2
             sed -i "s|wget \(.*wavpack.*\)|wget -O wavpack-5.6.0.tar.bz2 \1|g" "$f"
           done
           echo "=== Verificación: líneas con wavpack en los archivos parcheados ==="
@@ -66,7 +63,6 @@ jobs:
       - name: Parchear CFLAGS de FreeType (quitar -mplt)
         run: |
           cd sonix-player
-          # Quitar -mplt de CFLAGS en cualquier Makefile que lo contenga
           sed -i 's/-march=mips32r2 -mplt/-march=mips32r2/g' Makefile
           sed -i 's/CFLAGS="-O2 -march=mips32r2 -mplt"/CFLAGS="-O2 -march=mips32r2"/g' Makefile
           echo "=== Ocurrencias de -mplt después del parche ==="
@@ -79,6 +75,14 @@ jobs:
           export RBDEV_PREFIX="$PWD/rockbox-toolchain"
           make target -j1
           ls -la sonix_player sonix_launch
+
+      - name: Subir config.log de FreeType si falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freetype-config-log
+          path: sonix-player/freetype-2.13.3/builds/unix/config.log
+          retention-days: 7
 
       - name: Install gdown
         run: pip install gdown
