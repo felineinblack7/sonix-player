@@ -46,21 +46,15 @@ jobs:
       - name: WavPack - Descargar manualmente y colocar en tmp/rbdev-dl
         run: |
           cd sonix-player
-          # 1. Crear el directorio de descargas que espera rockboxdev.sh
           DL_DIR="$PWD/tmp/rbdev-dl"
           mkdir -p "$DL_DIR"
-          echo "Directorio de descargas: $DL_DIR"
-
-          # 2. Probar mirrors hasta encontrar uno funcional
           MIRROR_URL=""
           for candidate in \
             "https://mirrors.ocf.berkeley.edu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
             "https://mirror.tw.ossplanet.net/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
             "http://mirrors.sr.sonic.net/ubuntu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2"; do
-            echo "Probando: $candidate"
             if curl -sI --connect-timeout 10 "$candidate" | head -1 | grep -qE "200|302"; then
               MIRROR_URL="$candidate"
-              echo "Mirror funcional: $MIRROR_URL"
               break
             fi
           done
@@ -68,38 +62,51 @@ jobs:
             echo "ERROR: No se encontró mirror funcional para WavPack 5.6.0"
             exit 1
           fi
-
-          # 3. Descargar y renombrar al nombre que espera el Makefile
-          echo "Descargando $MIRROR_URL ..."
           wget -q -O "$DL_DIR/wavpack-5.6.0.tar.bz2" "$MIRROR_URL"
           ls -la "$DL_DIR/wavpack-5.6.0.tar.bz2"
-          echo "WavPack descargado y colocado en $DL_DIR/wavpack-5.6.0.tar.bz2"
-
-          # 4. (Opcional) Verificar integridad (MD5 conocido: 0b3e0142b3b68c742865c1d378eda607)
-          # MD5=$(md5sum "$DL_DIR/wavpack-5.6.0.tar.bz2" | awk '{print $1}')
-          # echo "MD5: $MD5"
-
-          # 5. Parchear el Makefile de forma más agresiva: reemplazar cualquier URL que contenga 'wavpack' por el mirror
-          echo "=== Parcheando Makefile ==="
-          # Mostrar la línea 503 antes del parche
-          sed -n '503p' Makefile || true
-          # Reemplazar cualquier URL con 'wavpack' (en cualquier línea) por el mirror
-          # Usamos una expresión regular que captura la URL completa entre comillas o sin ellas
           sed -i -E "s|https?://[^\"' ]*wavpack[^\"' ]*|$MIRROR_URL|g" Makefile
-          # Forzar que wget use -O wavpack-5.6.0.tar.bz2 (por si el Makefile lo llama sin -O)
           sed -i -E "s|wget [^w]*wavpack[^ ]*|wget -O wavpack-5.6.0.tar.bz2 $MIRROR_URL|g" Makefile || true
-          echo "=== Línea 503 después del parche ==="
-          sed -n '503p' Makefile || true
-          echo "=== Ocurrencias de 'wavpack' en Makefile ==="
-          grep -n "wavpack" Makefile | head -20 || true
+
+      # --- 核心修复：验证并强制指定 sysroot ---
+      - name: Verificar y exportar SYSROOT para la compilación cruzada
+        run: |
+          cd sonix-player
+          # 1. 尝试从编译器获取 sysroot，如果为空，则使用 Rockbox 默认路径
+          SYSROOT=$(./rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-gcc -print-sysroot)
+          if [ -z "$SYSROOT" ] || [ ! -d "$SYSROOT" ]; then
+            echo "[-print-sysroot] devolvió vacío o ruta inválida. Usando ruta por defecto de Rockbox."
+            SYSROOT="$PWD/rockbox-toolchain/mipsel-rockbox-linux-gnu/sysroot"
+          fi
+          echo "SYSROOT detectado: $SYSROOT"
+
+          # 2. 验证关键文件是否存在
+          echo "=== Verificando archivos críticos en el sysroot ==="
+          for critical_file in "usr/lib/crt1.o" "usr/lib/libc.a" "usr/lib/libgcc.a"; do
+            if [ -f "$SYSROOT/$critical_file" ]; then
+              echo "  [OK] $critical_file encontrado"
+            else
+              echo "  [ERROR] $critical_file NO ENCONTRADO en $SYSROOT"
+              # 列出可能的库路径，帮助诊断
+              echo "    Contenido de $SYSROOT/usr/lib (primeros 20):"
+              ls -la "$SYSROOT/usr/lib" | head -20 || true
+              # 如果文件缺失，直接失败，以便在日志中明确看到
+              exit 1
+            fi
+          done
+
+          # 3. 导出环境变量，强制 FreeType 的 configure 使用指定的 sysroot
+          #    La forma más fiable es añadir --sysroot al propio comando CC.
+          export CC="$(which mipsel-rockbox-linux-gnu-gcc) --sysroot=$SYSROOT"
+          echo "CC exportado: $CC"
+          # 同时设置 LDFLAGS 以确保链接器也使用 sysroot
+          export LDFLAGS="--sysroot=$SYSROOT"
+          echo "LDFLAGS exportado: $LDFLAGS"
 
       - name: Parchear CFLAGS de FreeType (quitar -mplt)
         run: |
           cd sonix-player
           sed -i 's/-march=mips32r2 -mplt/-march=mips32r2/g' Makefile
           sed -i 's/CFLAGS="-O2 -march=mips32r2 -mplt"/CFLAGS="-O2 -march=mips32r2"/g' Makefile
-          echo "=== Ocurrencias de -mplt después del parche ==="
-          grep -n "mplt" Makefile || echo "(ninguna en Makefile)"
 
       - name: Build player
         run: |
