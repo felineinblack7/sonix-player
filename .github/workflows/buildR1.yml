@@ -42,54 +42,56 @@ jobs:
           print(f"Parche aplicado: {n} ocurrencia(s)")
           PYEOF
 
-      - name: Parchear URL de WavPack en todo el repo y forzar nombre de archivo
+      # --- WAVPACK: descarga manual + parche agresivo del Makefile ---
+      - name: WavPack - Descargar manualmente y colocar en tmp/rbdev-dl
         run: |
           cd sonix-player
-          # 1. Buscar TODOS los archivos que contengan las URLs originales de WavPack
-          FILES=$(grep -rl "wavpack.com\|github.com/dbry/WavPack" . --include="Makefile*" --include="*.mk" --include="*.make" 2>/dev/null || true)
-          if [ -z "$FILES" ]; then
-            echo "ERROR: No se encontraron archivos con URLs de WavPack"
-            # Listar posibles archivos para diagnosticar
-            echo "=== Buscando libwavpack.make ==="
-            find . -name "libwavpack.make" -o -name "*wavpack*" | head -20
-            exit 1
-          fi
-          echo "Archivos a parchear: $FILES"
+          # 1. Crear el directorio de descargas que espera rockboxdev.sh
+          DL_DIR="$PWD/tmp/rbdev-dl"
+          mkdir -p "$DL_DIR"
+          echo "Directorio de descargas: $DL_DIR"
 
-          # 2. Probar mirrors en orden hasta encontrar uno funcional
+          # 2. Probar mirrors hasta encontrar uno funcional
           MIRROR_URL=""
           for candidate in \
             "https://mirrors.ocf.berkeley.edu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
             "https://mirror.tw.ossplanet.net/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
-            "http://mirrors.sr.sonic.net/ubuntu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
-            "https://mirrors4.qlu.edu.cn/debian/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2"; do
+            "http://mirrors.sr.sonic.net/ubuntu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2"; do
             echo "Probando: $candidate"
             if curl -sI --connect-timeout 10 "$candidate" | head -1 | grep -qE "200|302"; then
               MIRROR_URL="$candidate"
-              echo "Mirror funcional encontrado: $MIRROR_URL"
+              echo "Mirror funcional: $MIRROR_URL"
               break
             fi
           done
           if [ -z "$MIRROR_URL" ]; then
-            echo "ERROR: no se encontró un mirror funcional para WavPack 5.6.0"
+            echo "ERROR: No se encontró mirror funcional para WavPack 5.6.0"
             exit 1
           fi
 
-          # 3. Parchear cada archivo encontrado
-          for f in $FILES; do
-            echo "=== Parcheando $f ==="
-            # Reemplazar las URLs 404 por el mirror elegido
-            sed -i "s|https://www.wavpack.com/wavpack-5.6.0.tar.bz2|$MIRROR_URL|g" "$f"
-            sed -i "s|https://github.com/dbry/WavPack/releases/download/5.6.0/wavpack-5.6.0.tar.bz2|$MIRROR_URL|g" "$f"
-            # Forzar que wget guarde el archivo como wavpack-5.6.0.tar.bz2
-            # (por si el Makefile usa 'wget URL -O ...' o solo 'wget URL')
-            sed -i "s|wget \(.*wavpack.*\)|wget -O wavpack-5.6.0.tar.bz2 \1|g" "$f"
-            # Mostrar las líneas relevantes después del parche
-            echo "Líneas con 'wavpack' en $f después del parche:"
-            grep -n "wavpack" "$f" | head -10
-          done
+          # 3. Descargar y renombrar al nombre que espera el Makefile
+          echo "Descargando $MIRROR_URL ..."
+          wget -q -O "$DL_DIR/wavpack-5.6.0.tar.bz2" "$MIRROR_URL"
+          ls -la "$DL_DIR/wavpack-5.6.0.tar.bz2"
+          echo "WavPack descargado y colocado en $DL_DIR/wavpack-5.6.0.tar.bz2"
 
-          echo "=== Parche de WavPack completado ==="
+          # 4. (Opcional) Verificar integridad (MD5 conocido: 0b3e0142b3b68c742865c1d378eda607)
+          # MD5=$(md5sum "$DL_DIR/wavpack-5.6.0.tar.bz2" | awk '{print $1}')
+          # echo "MD5: $MD5"
+
+          # 5. Parchear el Makefile de forma más agresiva: reemplazar cualquier URL que contenga 'wavpack' por el mirror
+          echo "=== Parcheando Makefile ==="
+          # Mostrar la línea 503 antes del parche
+          sed -n '503p' Makefile || true
+          # Reemplazar cualquier URL con 'wavpack' (en cualquier línea) por el mirror
+          # Usamos una expresión regular que captura la URL completa entre comillas o sin ellas
+          sed -i -E "s|https?://[^\"' ]*wavpack[^\"' ]*|$MIRROR_URL|g" Makefile
+          # Forzar que wget use -O wavpack-5.6.0.tar.bz2 (por si el Makefile lo llama sin -O)
+          sed -i -E "s|wget [^w]*wavpack[^ ]*|wget -O wavpack-5.6.0.tar.bz2 $MIRROR_URL|g" Makefile || true
+          echo "=== Línea 503 después del parche ==="
+          sed -n '503p' Makefile || true
+          echo "=== Ocurrencias de 'wavpack' en Makefile ==="
+          grep -n "wavpack" Makefile | head -20 || true
 
       - name: Parchear CFLAGS de FreeType (quitar -mplt)
         run: |
