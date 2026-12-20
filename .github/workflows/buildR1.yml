@@ -19,7 +19,6 @@ jobs:
             wget texinfo bison flex p7zip-full squashfs-tools genisoimage perl \
             automake libtool libtool-bin autoconf libgmp3-dev libmpfr-dev libmpc-dev \
             gtk-doc-tools gettext libffi-dev
-
       - name: Patch rockboxdev.sh for glib (Python 3.12 + m4_copy fix)
         run: |
           cd sonix-player
@@ -41,64 +40,13 @@ jobs:
           open(path, 'w').write(new_src)
           print(f"Parche aplicado: {n} ocurrencia(s)")
           PYEOF
-
-      - name: WavPack - descarga manual desde mirror
-        run: |
-          cd sonix-player
-          DL_DIR="$PWD/tmp/rbdev-dl"
-          mkdir -p "$DL_DIR"
-          MIRROR_URL=""
-          for candidate in \
-            "https://mirrors.ocf.berkeley.edu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
-            "https://mirror.tw.ossplanet.net/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2" \
-            "http://mirrors.sr.sonic.net/ubuntu/ubuntu/pool/main/w/wavpack/wavpack_5.6.0.orig.tar.bz2"; do
-            if curl -sI --connect-timeout 10 "$candidate" | head -1 | grep -qE "200|302"; then
-              MIRROR_URL="$candidate"
-              break
-            fi
-          done
-          if [ -z "$MIRROR_URL" ]; then
-            echo "ERROR: no se encontró mirror funcional para WavPack 5.6.0"
-            exit 1
-          fi
-          wget -q -O "$DL_DIR/wavpack-5.6.0.tar.bz2" "$MIRROR_URL"
-          ls -la "$DL_DIR/wavpack-5.6.0.tar.bz2"
-          sed -i -E "s|https?://[^\"' ]*wavpack[^\"' ]*|$MIRROR_URL|g" Makefile
-          sed -i -E "s|wget [^w]*wavpack[^ ]*|wget -O wavpack-5.6.0.tar.bz2 $MIRROR_URL|g" Makefile || true
-
       - name: Build player
         run: |
           cd sonix-player
           export RBDEV_TARGET=mipsel-rockbox-linux-gnu
           export RBDEV_PREFIX="$PWD/rockbox-toolchain"
-          SYSROOT="$PWD/rockbox-toolchain/mipsel-rockbox-linux-gnu/sysroot"
-          echo "SYSROOT será: $SYSROOT"
-
-          # 1. Parchear el Makefile para añadir --sysroot a CFLAGS (sin tocar -mplt aún)
-          echo "=== Antes del parche: líneas con CFLAGS ==="
-          grep -n "CFLAGS" Makefile | head -20 || true
-          sed -i "s|CFLAGS=\"-O2 -march=mips32r2 -mplt\"|CFLAGS=\"-O2 -march=mips32r2 --sysroot=$SYSROOT\"|g" Makefile
-          sed -i "s|CFLAGS=\"-O2 -march=mips32r2\"|CFLAGS=\"-O2 -march=mips32r2 --sysroot=$SYSROOT\"|g" Makefile
-          echo "=== Después del parche: líneas con CFLAGS ==="
-          grep -n "CFLAGS" Makefile | head -20 || true
-
-          # 2. Override de make: pasar CC, CFLAGS y LDFLAGS con --sysroot
-          #    (por si el Makefile los sobreescribe en la regla de FreeType)
-          make target -j1 \
-            CC="$PWD/rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-gcc --sysroot=$SYSROOT" \
-            CFLAGS="-O2 -march=mips32r2 --sysroot=$SYSROOT" \
-            LDFLAGS="--sysroot=$SYSROOT"
-
+          make target -j1
           ls -la sonix_player sonix_launch
-
-      - name: Subir config.log de FreeType si falla
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: freetype-config-log
-          path: sonix-player/freetype-2.13.3/builds/unix/config.log
-          retention-days: 7
-
       - name: Install gdown
         run: pip install gdown
 
@@ -112,14 +60,12 @@ jobs:
             echo "ERROR: r1_original.upt is only $SIZE bytes. Download likely failed."
             exit 1
           fi
-
       - name: Build UPT
         run: |
           cd sonix-packer
           cp ../sonix-player/sonix_player ../sonix-player/sonix_launch .
           chmod +x sonix_player sonix_launch sonix_firmware_packer.sh
           ./sonix_firmware_packer.sh
-
       - name: Upload patched UPT
         uses: actions/upload-artifact@v4
         with:
