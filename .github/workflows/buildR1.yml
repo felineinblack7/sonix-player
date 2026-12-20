@@ -42,8 +42,7 @@ jobs:
           print(f"Parche aplicado: {n} ocurrencia(s)")
           PYEOF
 
-      # --- WAVPACK: descarga manual + parche agresivo del Makefile ---
-      - name: WavPack - Descargar manualmente y colocar en tmp/rbdev-dl
+      - name: WavPack - descarga manual desde mirror
         run: |
           cd sonix-player
           DL_DIR="$PWD/tmp/rbdev-dl"
@@ -59,7 +58,7 @@ jobs:
             fi
           done
           if [ -z "$MIRROR_URL" ]; then
-            echo "ERROR: No se encontró mirror funcional para WavPack 5.6.0"
+            echo "ERROR: no se encontró mirror funcional para WavPack 5.6.0"
             exit 1
           fi
           wget -q -O "$DL_DIR/wavpack-5.6.0.tar.bz2" "$MIRROR_URL"
@@ -67,53 +66,29 @@ jobs:
           sed -i -E "s|https?://[^\"' ]*wavpack[^\"' ]*|$MIRROR_URL|g" Makefile
           sed -i -E "s|wget [^w]*wavpack[^ ]*|wget -O wavpack-5.6.0.tar.bz2 $MIRROR_URL|g" Makefile || true
 
-      # --- 核心修复：验证并强制指定 sysroot ---
-      - name: Verificar y exportar SYSROOT para la compilación cruzada
-        run: |
-          cd sonix-player
-          # 1. 尝试从编译器获取 sysroot，如果为空，则使用 Rockbox 默认路径
-          SYSROOT=$(./rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-gcc -print-sysroot)
-          if [ -z "$SYSROOT" ] || [ ! -d "$SYSROOT" ]; then
-            echo "[-print-sysroot] devolvió vacío o ruta inválida. Usando ruta por defecto de Rockbox."
-            SYSROOT="$PWD/rockbox-toolchain/mipsel-rockbox-linux-gnu/sysroot"
-          fi
-          echo "SYSROOT detectado: $SYSROOT"
-
-          # 2. 验证关键文件是否存在
-          echo "=== Verificando archivos críticos en el sysroot ==="
-          for critical_file in "usr/lib/crt1.o" "usr/lib/libc.a" "usr/lib/libgcc.a"; do
-            if [ -f "$SYSROOT/$critical_file" ]; then
-              echo "  [OK] $critical_file encontrado"
-            else
-              echo "  [ERROR] $critical_file NO ENCONTRADO en $SYSROOT"
-              # 列出可能的库路径，帮助诊断
-              echo "    Contenido de $SYSROOT/usr/lib (primeros 20):"
-              ls -la "$SYSROOT/usr/lib" | head -20 || true
-              # 如果文件缺失，直接失败，以便在日志中明确看到
-              exit 1
-            fi
-          done
-
-          # 3. 导出环境变量，强制 FreeType 的 configure 使用指定的 sysroot
-          #    La forma más fiable es añadir --sysroot al propio comando CC.
-          export CC="$(which mipsel-rockbox-linux-gnu-gcc) --sysroot=$SYSROOT"
-          echo "CC exportado: $CC"
-          # 同时设置 LDFLAGS 以确保链接器也使用 sysroot
-          export LDFLAGS="--sysroot=$SYSROOT"
-          echo "LDFLAGS exportado: $LDFLAGS"
-
-      - name: Parchear CFLAGS de FreeType (quitar -mplt)
-        run: |
-          cd sonix-player
-          sed -i 's/-march=mips32r2 -mplt/-march=mips32r2/g' Makefile
-          sed -i 's/CFLAGS="-O2 -march=mips32r2 -mplt"/CFLAGS="-O2 -march=mips32r2"/g' Makefile
-
       - name: Build player
         run: |
           cd sonix-player
           export RBDEV_TARGET=mipsel-rockbox-linux-gnu
           export RBDEV_PREFIX="$PWD/rockbox-toolchain"
-          make target -j1
+          SYSROOT="$PWD/rockbox-toolchain/mipsel-rockbox-linux-gnu/sysroot"
+          echo "SYSROOT será: $SYSROOT"
+
+          # 1. Parchear el Makefile para añadir --sysroot a CFLAGS (sin tocar -mplt aún)
+          echo "=== Antes del parche: líneas con CFLAGS ==="
+          grep -n "CFLAGS" Makefile | head -20 || true
+          sed -i "s|CFLAGS=\"-O2 -march=mips32r2 -mplt\"|CFLAGS=\"-O2 -march=mips32r2 --sysroot=$SYSROOT\"|g" Makefile
+          sed -i "s|CFLAGS=\"-O2 -march=mips32r2\"|CFLAGS=\"-O2 -march=mips32r2 --sysroot=$SYSROOT\"|g" Makefile
+          echo "=== Después del parche: líneas con CFLAGS ==="
+          grep -n "CFLAGS" Makefile | head -20 || true
+
+          # 2. Override de make: pasar CC, CFLAGS y LDFLAGS con --sysroot
+          #    (por si el Makefile los sobreescribe en la regla de FreeType)
+          make target -j1 \
+            CC="$PWD/rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-gcc --sysroot=$SYSROOT" \
+            CFLAGS="-O2 -march=mips32r2 --sysroot=$SYSROOT" \
+            LDFLAGS="--sysroot=$SYSROOT"
+
           ls -la sonix_player sonix_launch
 
       - name: Subir config.log de FreeType si falla
